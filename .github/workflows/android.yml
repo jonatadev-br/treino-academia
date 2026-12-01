@@ -114,7 +114,7 @@ jobs:
         run: rm -f android/release.jks android/key.properties
 
       - name: Publicar APK como artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: treino-forca-apk-assinado
           path: |
