@@ -47,6 +47,8 @@ jobs:
       - name: Sincronizar Capacitor
         run: npx cap sync android
 
+      # A senha nunca vai para o $GITHUB_ENV (aquilo fica legivel para todos os
+      # passos seguintes). Ela e' usada so aqui e no passo de assinatura.
       - name: Preparar keystore de assinatura
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -55,30 +57,20 @@ jobs:
           S_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           set -euo pipefail
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$S_KEY_ALIAS" ]; then
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$S_KEY_ALIAS" ] || [ -z "$S_KEYSTORE_PASSWORD" ] || [ -z "$S_KEY_PASSWORD" ]; then
             echo "::error::Secrets de assinatura ausentes (KEYSTORE_BASE64, KEY_ALIAS, KEYSTORE_PASSWORD, KEY_PASSWORD)."
             echo "::error::Sem a chave estavel a assinatura mudaria e quebraria as atualizacoes. Configure os secrets antes de buildar."
             exit 1
           fi
           echo "Usando keystore a partir dos secrets."
-          echo "$KEYSTORE_BASE64" | base64 --decode > android/release.jks
-          ALIAS="$S_KEY_ALIAS"
-          STOREPASS="$S_KEYSTORE_PASSWORD"
-          KEYPASS="$S_KEY_PASSWORD"
-          ls -l android/release.jks
-          echo "SIGN_ALIAS=$ALIAS" >> "$GITHUB_ENV"
-          echo "SIGN_STOREPASS=$STOREPASS" >> "$GITHUB_ENV"
-          echo "SIGN_KEYPASS=$KEYPASS" >> "$GITHUB_ENV"
-
-      - name: Criar android/key.properties
-        run: |
+          ( umask 077; echo "$KEYSTORE_BASE64" | base64 --decode > android/release.jks )
           cat > android/key.properties <<EOF
           storeFile=release.jks
-          storePassword=${SIGN_STOREPASS}
-          keyAlias=${SIGN_ALIAS}
-          keyPassword=${SIGN_KEYPASS}
+          storePassword=$S_KEYSTORE_PASSWORD
+          keyAlias=$S_KEY_ALIAS
+          keyPassword=$S_KEY_PASSWORD
           EOF
-          grep -v password android/key.properties
+          echo "SIGN_ALIAS=$S_KEY_ALIAS" >> "$GITHUB_ENV"
 
       - name: Versão do app
         id: version
@@ -95,6 +87,8 @@ jobs:
       - name: zipalign + assinar v1, v2 e v3
         env:
           VERSION: ${{ steps.version.outputs.name }}
+          SIGN_STOREPASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGN_KEYPASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
@@ -114,6 +108,10 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "dist/$APK"
           sha256sum "dist/$APK" | tee "dist/$APK.sha256"
           echo "APK_ASSINADO=dist/$APK" >> "$GITHUB_ENV"
+
+      - name: Remover material de assinatura
+        if: always()
+        run: rm -f android/release.jks android/key.properties
 
       - name: Publicar APK como artifact
         uses: actions/upload-artifact@v4
